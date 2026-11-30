@@ -1,0 +1,47 @@
+name: Bug report
+description: The library decodes, encodes or answers something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The bytes are the bug report; everything else is context. If the frame crashes a
+        server, report it privately instead: see SECURITY.md.
+  - type: textarea
+    id: frame
+    attributes:
+      label: The frame, as hex
+      description: >
+        The whole frame including the 0x7e delimiters, escaping left exactly as it arrived
+        on the wire.
+      placeholder: 7e0200006d0123456789010000...7e
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model and firmware
+      placeholder: BSJ JC400P, firmware V1.2.3
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Which standard the device speaks
+      options:
+        - JT/T 808-2019
+        - JT/T 808-2013
+        - JT/T 808-2011
+        - JT/T 1078 (video)
+        - T/JSATL12 (active safety)
+        - Not sure
+  - type: input
+    id: version
+    attributes:
+      label: Library version or commit
+      placeholder: v0.1.0

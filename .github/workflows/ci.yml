@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  library:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The claim on the front page of the README, checked rather than trusted:
+      # a dependency cannot arrive without a go.sum next to the library.
+      - name: no dependencies
+        run: test ! -f go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build ./cmd/...
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # Its own module, with the reference implementation as a dependency, so the
+      # library above stays at zero.
+      - name: against cuteLittleDevil/go-jt808
+        run: cd conformance && go test ./...
