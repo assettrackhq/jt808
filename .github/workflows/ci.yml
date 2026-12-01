@@ -9,10 +9,13 @@ jobs:
   library:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # There is no go.sum to key a cache on, and the default lookup only
+          # warns when it cannot find one.
+          cache: false
       # The claim on the front page of the README, checked rather than trusted:
       # a dependency cannot arrive without a go.sum next to the library.
       - name: no dependencies
@@ -26,10 +29,13 @@ jobs:
   conformance:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # The one dependency lives in the conformance module, so that is where
+          # the cache key comes from.
+          cache-dependency-path: conformance/go.sum
       # Its own module, with the reference implementation as a dependency, so the
       # library above stays at zero.
       - name: against cuteLittleDevil/go-jt808
