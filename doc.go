@@ -3,7 +3,8 @@
 //
 // Nothing here opens a socket. Subpackage server runs the platform side of the
 // instruction channel, terminal runs the device side, attach runs the active-safety
-// attachment channel, and jsatl carries the T/JSATL12 alarm extensions.
+// attachment channel, jsatl carries the T/JSATL12 alarm extensions, and streamax the
+// bus-dispatch dialect Streamax terminals speak.
 //
 // # Ownership of bytes
 //

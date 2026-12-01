@@ -4,6 +4,10 @@ Copyright 2026 Asset Track
 This product includes software developed at Asset Track
 (https://github.com/assettrackhq).
 
+The wire layout of the Streamax bus-dispatch dialect in streamax/ was read from
+lishewen/Streamax.Protocol (https://github.com/lishewen/Streamax.Protocol), which is
+licensed under the MIT License. No code from it is included here.
+
 The library itself has no dependencies. The conformance module under conformance/
 tests it against cuteLittleDevil/go-jt808, which is licensed under the MIT License;
 that code is a test dependency and is not distributed with this library.

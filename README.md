@@ -4,10 +4,11 @@
 [![CI](https://github.com/assettrackhq/jt808/actions/workflows/ci.yml/badge.svg)](https://github.com/assettrackhq/jt808/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 
-JT/T 808, JT/T 1078 and T/JSATL12 in Go, with no dependencies.
+JT/T 808, JT/T 1078, T/JSATL12 and the Streamax bus dialect in Go, with no dependencies.
 
-The Chinese vehicle-terminal protocol and the two standards layered on it: the video
-extensions every dashcam speaks, and the active-safety standard every AI dashcam speaks.
+The Chinese vehicle-terminal protocol and the standards layered on it: the video
+extensions every dashcam speaks, the active-safety standard every AI dashcam speaks, and
+the bus-dispatch messages Streamax terminals add to it.
 Written for a platform that takes telemetry, alarms and video evidence off cameras and
 keeps doing it for years without allocating.
 
@@ -42,6 +43,7 @@ log.Fatal(srv.ListenAndServe())
 | `jt808/server` | The platform side of the instruction channel: sessions, automatic replies, commands that wait for an answer, fragment reassembly. |
 | `jt808/terminal` | The device side. Registration, authentication, reporting, answering the platform — enough to test a platform without hardware. |
 | `jt808/jsatl` | T/JSATL12: the five alarm extensions, the alarm number, and the attachment conversation (0x9208, 0x1210–0x1212, 0x9212). |
+| `jt808/streamax` | The Streamax bus-dispatch dialect: stop arrivals and passenger counts, driver attendance, violations, running plans and passenger signs (`0x0B01`–`0x0B0D`, `0x8B01`–`0x8B0D`), and five additions to `0x0200`. |
 | `jt808/attach` | The attachment channel server: a camera dials it after a 0x9208 and uploads an alarm's photos and clips. |
 | `jt808/stream` | The JT/T 1078 media channel: the packet a camera pushes video in, its three header layouts, frame reassembly, and the listener that yields whole pictures. |
 
@@ -72,6 +74,37 @@ Implemented: `0x0001` `0x0002` `0x0003` `0x0100` `0x0102` `0x0200` `0x0704` `0x1
 `0x1205` `0x1206` `0x1210` `0x1211` `0x1212` `0x8001` `0x8100` `0x9101` `0x9102` `0x9201`
 `0x9205` `0x9206` `0x9208` `0x9212`, the plain and video location additions, and the five
 T/JSATL12 extensions `0x64` `0x65` `0x66` `0x67` `0x70`.
+
+## The Streamax bus dialect
+
+`jt808/streamax` is not a standard. It is the bus-dispatch extension Streamax terminals
+speak on top of JT/T 808 — twenty-two messages and five location additions, for city
+buses on fixed routes: arriving at and leaving a stop with the passengers counted off each
+door, entering and leaving a depot, driver sign-on and attendance, speeding and
+off-route violations with the threshold that was broken, the running plan for the day, and
+the text on the passenger sign.
+
+Terminal: `0x0B01` `0x0B02` `0x0B03` `0x0B04` `0x0B05` `0x0B06` `0x0B07` `0x0B08` `0x0B09`
+`0x0B0A` `0x0B0B` `0x0B0D`. Platform: `0x8B01` `0x8B02` `0x8B03` `0x8B05` `0x8B06`
+`0x8B07` `0x8B09` `0x8B0A` `0x8B0C` `0x8B0D`. Additions to `0x0200`: `0x14` video alarm
+word, `0x15` driving exception and fatigue, `0x16` route code, `0x17` service type, `0xE4`
+speed limit in force.
+
+Read the additions only from a device you know speaks the dialect. Four of those five ids
+are ids JT/T 1078 also uses, and on two of them — `0x14` and `0x16` — the two readings are
+four bytes each and cannot be told apart. That is why nothing here is wired into the root
+decoder: the accessors are called by an application that already knows what the device is.
+
+```go
+if route, ok := streamax.Route(loc); ok {
+    log.Printf("%s is on route %d", s.Ident(), route)
+}
+
+var stop streamax.StationEvent
+if m.Header.ID == streamax.MsgStationEvent && stop.Decode(m.Body) == nil {
+    log.Printf("%d boarding at stop %d", stop.Persons, stop.StationID)
+}
+```
 
 ## Ownership of bytes
 
