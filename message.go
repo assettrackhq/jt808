@@ -67,6 +67,7 @@ const (
 	MsgTextMessage     MsgID = 0x8300
 	MsgMediaReply      MsgID = 0x8800
 	MsgCameraShoot     MsgID = 0x8801
+	MsgQueryAV         MsgID = 0x9003
 	MsgLiveVideo       MsgID = 0x9101
 	MsgLiveControl     MsgID = 0x9102
 	MsgPlayback        MsgID = 0x9201
@@ -137,6 +138,8 @@ func (id MsgID) String() string {
 		name = "multimedia reply"
 	case MsgCameraShoot:
 		name = "camera shoot"
+	case MsgQueryAV:
+		name = "query av attributes"
 	case MsgLiveVideo:
 		name = "live video"
 	case MsgLiveControl:
