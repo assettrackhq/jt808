@@ -4,11 +4,12 @@
 [![CI](https://github.com/assettrackhq/jt808/actions/workflows/ci.yml/badge.svg)](https://github.com/assettrackhq/jt808/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 
-JT/T 808, JT/T 1078, T/JSATL12 and the Streamax bus dialect in Go, with no dependencies.
+JT/T 808, JT/T 1078, T/JSATL12 and two vendor dialects in Go, with no dependencies.
 
 The Chinese vehicle-terminal protocol and the standards layered on it: the video
 extensions every dashcam speaks, the active-safety standard every AI dashcam speaks, and
-the bus-dispatch messages Streamax terminals add to it.
+the bus-dispatch messages Streamax terminals add to it, and the location addition
+Jimi IoT's JC cameras add to it.
 Written for a platform that takes telemetry, alarms and video evidence off cameras and
 keeps doing it for years without allocating.
 
@@ -44,6 +45,7 @@ log.Fatal(srv.ListenAndServe())
 | `jt808/terminal` | The device side. Registration, authentication, reporting, answering the platform — enough to test a platform without hardware. |
 | `jt808/jsatl` | T/JSATL12: the five alarm extensions, the alarm number, and the attachment conversation (0x9208, 0x1210–0x1212, 0x9212). |
 | `jt808/streamax` | The Streamax bus-dispatch dialect: stop arrivals and passenger counts, driver attendance, violations, running plans and passenger signs (`0x0B01`–`0x0B0D`, `0x8B01`–`0x8B0D`), and five additions to `0x0200`. |
+| `jt808/jimi` | The Jimi IoT (Concox) dialect: the `0xE8` addition to `0x0200` — upload mode, battery and supply, the device status list, and the driver-behaviour and ADAS alarm codes. |
 | `jt808/attach` | The attachment channel server: a camera dials it after a 0x9208 and uploads an alarm's photos and clips. |
 | `jt808/stream` | The JT/T 1078 media channel: the packet a camera pushes video in, its three header layouts, frame reassembly, and the listener that yields whole pictures. |
 
@@ -103,6 +105,38 @@ if route, ok := streamax.Route(loc); ok {
 var stop streamax.StationEvent
 if m.Header.ID == streamax.MsgStationEvent && stop.Decode(m.Body) == nil {
     log.Printf("%d boarding at stop %d", stop.Persons, stop.StationID)
+}
+```
+
+## The Jimi IoT dialect
+
+`jt808/jimi` is not a standard either. It is the single location addition Jimi IoT
+(Concox) JC-series cameras add to a `0x0200` report: `0xE8`, whose first two bytes say
+what the rest is. Three values carry telemetry — `0x2002` how the report reached the
+platform and whether it was held on the device first, `0x2003` the battery grade, the
+cell and supply voltages and the modem's signal, `0x2005` a list of device status items.
+Any other value is an alarm code, standing alone with no payload: the driver-behaviour
+and ADAS events the standard has no code for, from harsh braking to the panic button.
+
+Everything else these cameras speak is ordinary: `0x0200` as the standard defines it, and
+video over JT/T 1078. `JC181` `JC182` `JC371` `JC450` `JC451` speak it, and `jimi.Speaks`
+reports whether a model name is one of them. `JC400` and `JC261` are a different family
+altogether — they speak GT06, which shares no envelope with 808, so nothing here applies
+to them.
+
+The layout was read from Traccar, the only open implementation, and **no JC capture was
+available to check it against**; the package comment names the two readings that are
+doubtful. Media is a third channel: the camera POSTs files over HTTP rather than sending
+them on this socket, so no part of it is in this library.
+
+```go
+if jimi.Speaks(model) {
+    if s, ok := jimi.Power(loc); ok {
+        log.Printf("%s: cell %.2f V, supply %.2f V, signal %d", ident, s.Battery, s.External, s.RSSI)
+    }
+    if code, ok := jimi.Alarm(loc); ok && code == jimi.AlarmSOS {
+        log.Printf("%s: panic button", ident)
+    }
 }
 ```
 

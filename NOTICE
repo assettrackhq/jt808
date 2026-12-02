@@ -8,6 +8,10 @@ The wire layout of the Streamax bus-dispatch dialect in streamax/ was read from
 lishewen/Streamax.Protocol (https://github.com/lishewen/Streamax.Protocol), which is
 licensed under the MIT License. No code from it is included here.
 
+The wire layout of the Jimi IoT (Concox) 0xE8 location addition in jimi/ was read from
+traccar/traccar (https://github.com/traccar/traccar), which is licensed under the Apache
+License 2.0. No code from it is included here.
+
 The library itself has no dependencies. The conformance module under conformance/
 tests it against cuteLittleDevil/go-jt808, which is licensed under the MIT License;
 that code is a test dependency and is not distributed with this library.
