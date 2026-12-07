@@ -205,6 +205,16 @@ ten-byte terminal number where the older ones carry six — and in a few bodies.
 A decoded header remembers which it was, and a reply goes back in the dialect the device
 speaks, so a mixed fleet needs no configuration.
 
+## Getting the video into your own software
+
+Two routes. Run your own server on this package: it accepts the camera's connection,
+answers registration and authentication, and hands your code locations, alarms and whole
+H.264 frames; storage, transcoding and playback stay with you. Or point the cameras at a
+hosted gateway and read events, clips and vehicles over an HTTP API with alert webhooks.
+FleetSight's gateway is built on this package (in early access, $3 a camera a month).
+Both routes, with the endpoints and webhook events, are laid out at
+https://fleetsight.app/developers/.
+
 ## Licence
 
 Apache-2.0.
