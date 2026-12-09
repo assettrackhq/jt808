@@ -17,9 +17,9 @@ import (
 	"github.com/assettrackhq/jt808/stream"
 )
 
-// mtu is how much video one packet carries. Cameras keep well under an Ethernet frame;
-// anything larger is fragmented, which is the path worth exercising.
-const mtu = 950
+// mtu is how much video one packet carries: the standard's ceiling, so anything
+// larger is fragmented, which is the path worth exercising.
+const mtu = stream.MaxPayload
 
 var live sync.Map // channel -> context.CancelFunc
 
@@ -93,7 +93,7 @@ func push(ctx context.Context, addr, number string, channel uint8) error {
 		for at := 0; at < len(unit); at += mtu {
 			end := min(at+mtu, len(unit))
 			p := stream.Packet{
-				Seq: seq, SIM: sim, PT: stream.CodecH264, Channel: channel, Type: kind,
+				Version: jt808.V2019, Seq: seq, SIM: sim, PT: stream.CodecH264, Channel: channel, Type: kind,
 				Subpacket: part(at, end, len(unit)), Timestamp: ts,
 				Payload: unit[at:end],
 			}

@@ -199,6 +199,73 @@ func TestACommandWaitsForTheAnswerItAsksFor(t *testing.T) {
 	}
 }
 
+// A calendar answer carries its serial after the days, so two asked at once have to be
+// told apart there: the camera here answers the second question first.
+func TestTwoCalendarQueriesInFlightGetTheirOwnAnswers(t *testing.T) {
+	h := serve(t, server.Config{})
+	dev, err := terminal.Dial(h.addr, ident, jt808.V2019)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	var asked []*jt808.Message
+	go func() {
+		_ = dev.Serve(func(c *terminal.Client, m *jt808.Message) bool {
+			if m.Header.ID != jt808.MsgQueryCalendar {
+				return false
+			}
+			asked = append(asked, m.Clone())
+			if len(asked) < 2 {
+				return true
+			}
+			for i := len(asked) - 1; i >= 0; i-- {
+				var q jt808.QueryCalendar
+				_ = q.Decode(asked[i].Body)
+				answer := jt808.Calendar{Days: 1 << (q.Month - 1), Serial: asked[i].Header.Serial}
+				_, _ = c.Send(jt808.MsgCalendar, answer.AppendBody(nil))
+			}
+			return true
+		})
+	}()
+	if err := dev.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor(t, func() bool { return h.srv.Session(ident) != nil })
+	sess := h.srv.Session(ident)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	months := []uint8{3, 4}
+	got := make([]uint32, len(months))
+	var wg sync.WaitGroup
+	for i, month := range months {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body := jt808.QueryCalendar{Year: 26, Month: month}.AppendBody(nil)
+			answer, err := sess.Request(ctx, jt808.MsgQueryCalendar, body, jt808.MsgCalendar)
+			if err != nil {
+				t.Errorf("month %d: %v", month, err)
+				return
+			}
+			var cal jt808.Calendar
+			if err := cal.Decode(answer.Body); err != nil {
+				t.Error(err)
+				return
+			}
+			got[i] = cal.Days
+		}()
+		// The second question leaves only once the first is in flight.
+		time.Sleep(50 * time.Millisecond)
+	}
+	wg.Wait()
+	for i, month := range months {
+		if got[i] != 1<<(month-1) {
+			t.Fatalf("the query for month %d got the days %032b", month, got[i])
+		}
+	}
+}
+
 func TestACommandGivesUpWhenTheTerminalStaysSilent(t *testing.T) {
 	h := serve(t, server.Config{Reply: func(jt808.MsgID) bool { return false }})
 	conn, err := net.Dial("tcp", h.addr)

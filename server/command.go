@@ -85,12 +85,17 @@ func (s *Session) match(msg *jt808.Message) int {
 	}
 
 	// An answer that is a message of its own usually opens with the serial it answers
-	// — 0x1205 and 0x1206 both do. Prefer that match, so two commands in flight on one
-	// camera cannot swap their answers, and fall back to the oldest waiter otherwise.
+	// — 0x1205 and 0x1206 both do; 0x120F puts it after its four bytes of days. Prefer
+	// that match, so two commands in flight on one camera cannot swap their answers, and
+	// fall back to the oldest waiter otherwise.
+	at := 0
+	if msg.Header.ID == jt808.MsgCalendar {
+		at = 4
+	}
 	var serial uint16
-	hasSerial := len(msg.Body) >= 2
+	hasSerial := len(msg.Body) >= at+2
 	if hasSerial {
-		serial = binary.BigEndian.Uint16(msg.Body)
+		serial = binary.BigEndian.Uint16(msg.Body[at:])
 	}
 	fallback := -1
 	for i, w := range s.waiters {

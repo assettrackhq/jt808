@@ -54,6 +54,8 @@ const (
 	MsgAVAttributes  MsgID = 0x1003
 	MsgResourceList  MsgID = 0x1205
 	MsgFTPUploadDone MsgID = 0x1206
+	MsgCalendar      MsgID = 0x120F
+	MsgAOVList       MsgID = 0x1215
 	MsgAlarmFiles    MsgID = 0x1210
 	MsgFileInfo      MsgID = 0x1211
 	MsgFileDone      MsgID = 0x1212
@@ -70,11 +72,16 @@ const (
 	MsgQueryAV         MsgID = 0x9003
 	MsgLiveVideo       MsgID = 0x9101
 	MsgLiveControl     MsgID = 0x9102
+	MsgStreamStatus    MsgID = 0x9105
 	MsgPlayback        MsgID = 0x9201
+	MsgPlaybackControl MsgID = 0x9202
 	MsgQueryResources  MsgID = 0x9205
 	MsgFTPUpload       MsgID = 0x9206
+	MsgUploadControl   MsgID = 0x9207
 	MsgAlarmUpload     MsgID = 0x9208
+	MsgQueryCalendar   MsgID = 0x920F
 	MsgFileDoneReply   MsgID = 0x9212
+	MsgQueryAOV        MsgID = 0x9215
 	MsgPTZRotate       MsgID = 0x9301
 	MsgPTZFocus        MsgID = 0x9302
 	MsgPTZIris         MsgID = 0x9303
@@ -114,6 +121,10 @@ func (id MsgID) String() string {
 		name = "resource list"
 	case MsgFTPUploadDone:
 		name = "ftp upload done"
+	case MsgCalendar:
+		name = "calendar"
+	case MsgAOVList:
+		name = "aov list"
 	case MsgAlarmFiles:
 		name = "alarm files"
 	case MsgFileInfo:
@@ -144,12 +155,22 @@ func (id MsgID) String() string {
 		name = "live video"
 	case MsgLiveControl:
 		name = "live control"
+	case MsgStreamStatus:
+		name = "stream status"
 	case MsgPlayback:
 		name = "playback"
+	case MsgPlaybackControl:
+		name = "playback control"
 	case MsgQueryResources:
 		name = "query resources"
 	case MsgFTPUpload:
 		name = "ftp upload"
+	case MsgUploadControl:
+		name = "upload control"
+	case MsgQueryCalendar:
+		name = "query calendar"
+	case MsgQueryAOV:
+		name = "query aov"
 	case MsgAlarmUpload:
 		name = "alarm upload"
 	case MsgFileDoneReply:

@@ -16,7 +16,37 @@ const (
 	AddVideoFaults = 0x14 // JT/T 1078: video fault word, uint32
 	AddSignalLost  = 0x15 // JT/T 1078: channels with no signal, uint32 mask
 	AddObstructed  = 0x16 // JT/T 1078: channels whose lens is covered, uint32 mask
-	AddStorageBad  = 0x17 // JT/T 1078: storage unit faults, uint16 mask
+	AddStorageBad  = 0x17 // JT/T 1078: storage unit faults, uint16 mask; see StorageMain
+	// JT/T 1078: what the driver was doing, uint16; see BehaviorFatigue. Table 15
+	// also lists a fatigue level after the word, but the addition is two bytes long, so
+	// no camera that follows the length can send it.
+	AddDrivingBehavior = 0x18
+)
+
+// Bits of the AddVideoFaults word, table 14. The same bits sit at 32 to 38 of the
+// 64-bit alarm flag the card messages carry.
+const (
+	VideoSignalLost      uint32 = 1 << 0
+	VideoObstructed      uint32 = 1 << 1
+	VideoStorageFault    uint32 = 1 << 2
+	VideoOtherFault      uint32 = 1 << 3
+	VideoOvercrowded     uint32 = 1 << 4
+	VideoDrivingBehavior uint32 = 1 << 5
+	VideoRecordingIsFull uint32 = 1 << 6 // special recordings reached their share of the card
+)
+
+// StorageMain and StorageBackup split the AddStorageBad mask: bits 0 to 11 are the main
+// storage units, 12 to 15 the disaster backup ones. Channels numbers either from one.
+const (
+	StorageMain   uint16 = 0x0fff
+	StorageBackup uint16 = 0xf000
+)
+
+// Bits of the AddDrivingBehavior word, table 15. Bits 11 to 15 are the vendor's own.
+const (
+	BehaviorFatigue uint16 = 1 << 0
+	BehaviorPhone   uint16 = 1 << 1
+	BehaviorSmoking uint16 = 1 << 2
 )
 
 // Alarm bits of table 24, with the 2019 additions.

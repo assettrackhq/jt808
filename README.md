@@ -47,7 +47,7 @@ log.Fatal(srv.ListenAndServe())
 | `jt808/streamax` | The Streamax bus-dispatch dialect: stop arrivals and passenger counts, driver attendance, violations, running plans and passenger signs (`0x0B01`–`0x0B0D`, `0x8B01`–`0x8B0D`), and five additions to `0x0200`. |
 | `jt808/jimi` | The Jimi IoT (Concox) dialect: the `0xE8` addition to `0x0200` — upload mode, battery and supply, the device status list, and the driver-behaviour and ADAS alarm codes. |
 | `jt808/attach` | The attachment channel server: a camera dials it after a 0x9208 and uploads an alarm's photos and clips. |
-| `jt808/stream` | The JT/T 1078 media channel: the packet a camera pushes video in, its three header layouts, frame reassembly, and the listener that yields whole pictures. |
+| `jt808/stream` | The JT/T 1078 media channel: the packet a camera pushes video in, its three header layouts in both editions, frame reassembly, and the listener that yields whole pictures. |
 
 ## Commands
 
@@ -72,10 +72,13 @@ over whole H.264 frames, and what becomes of them — HLS, FLV, a file — is th
 application's decision. No UDP, no RSA-encrypted bodies, no message store, no database. Messages outside the list below travel through the server
 as an id and a body for the application to read.
 
-Implemented: `0x0001` `0x0002` `0x0003` `0x0100` `0x0102` `0x0200` `0x0704` `0x1003`
-`0x1205` `0x1206` `0x1210` `0x1211` `0x1212` `0x8001` `0x8100` `0x9101` `0x9102` `0x9201`
-`0x9205` `0x9206` `0x9208` `0x9212`, the plain and video location additions, and the five
-T/JSATL12 extensions `0x64` `0x65` `0x66` `0x67` `0x70`.
+Implemented: `0x0001` `0x0002` `0x0003` `0x0100` `0x0102` `0x0104` `0x0200` `0x0704`
+`0x0801` `0x0805` `0x1003` `0x1205` `0x1206` `0x120F` `0x1210` `0x1211` `0x1212` `0x1215`
+`0x8001` `0x8100` `0x8103` `0x8104` `0x8105` `0x8106` `0x8300` `0x8800` `0x8801` `0x9003`
+`0x9101` `0x9102` `0x9105` `0x9201` `0x9202` `0x9205` `0x9206` `0x9207` `0x9208` `0x920F`
+`0x9212` `0x9215` `0x9301` to `0x9306`, the plain and video location additions with `0x18` driving behaviour,
+the JT/T 1078 settings `0x0075` to `0x007C`, both editions of the media packet header, and
+the five T/JSATL12 extensions `0x64` `0x65` `0x66` `0x67` `0x70`.
 
 ## The Streamax bus dialect
 

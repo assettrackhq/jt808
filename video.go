@@ -53,14 +53,35 @@ const (
 	CardAudioOnly     uint8 = 1
 	CardVideoOnly     uint8 = 2
 	CardEither        uint8 = 3
+	// Two kinds only 0x9206 takes, and only on firmware built for them (the EZ427
+	// build names both): the low-resolution thumbnail recording and the GPS track the
+	// camera keeps beside the video.
+	CardThumbnail uint8 = 6
+	CardGPSTrack  uint8 = 9
 )
 
-// Values of FTPUpload.When: what the camera is allowed to wait for before sending.
-// Waiting is free, and "now" is the only one that spends mobile data on purpose.
+// Bits of FTPUpload.When, table 26: the links the camera may upload over, OR-ed
+// together. A camera given none of the three link bits has no link it may use.
 const (
-	UploadNow         uint8 = 0
-	UploadWhenLinked  uint8 = 1
-	UploadWhenParked  uint8 = 2
+	UploadOverWiFi     uint8 = 1 << 0
+	UploadOverLAN      uint8 = 1 << 1
+	UploadOverCellular uint8 = 1 << 2
+	// UploadEncrypted says the FTP user and password travel encrypted, by an
+	// algorithm the standard leaves to the vendor.
+	UploadEncrypted uint8 = 1 << 3
+)
+
+// The four values below read the field as a schedule, which it is not: it is the bit
+// set above, and these are its values 0 to 3.
+const (
+	// Deprecated: no link bit is set; use UploadOverCellular and the others.
+	UploadNow uint8 = 0
+	// Deprecated: the same byte as UploadOverWiFi.
+	UploadWhenLinked uint8 = 1
+	// Deprecated: the same byte as UploadOverLAN.
+	UploadWhenParked uint8 = 2
+	// Deprecated: the same byte as UploadOverWiFi|UploadOverLAN, which never uploads
+	// over the mobile network.
 	UploadNowAndCarry uint8 = 3
 )
 
@@ -112,6 +133,25 @@ func (p *LiveControl) Decode(body []byte) error {
 	return nil
 }
 
+// StreamStatus is 0x9105: the platform tells the camera how much of a live stream is
+// being lost on the way, so a camera that adapts can drop to a lower bitrate.
+type StreamStatus struct {
+	Channel uint8
+	Loss    uint8 // percent of packets lost
+}
+
+func (p StreamStatus) AppendBody(dst []byte) []byte {
+	return append(dst, p.Channel, p.Loss)
+}
+
+func (p *StreamStatus) Decode(body []byte) error {
+	if len(body) < 2 {
+		return ErrBodyLength
+	}
+	p.Channel, p.Loss = body[0], body[1]
+	return nil
+}
+
 // Playback is 0x9201: stream what is on the card to the media server.
 type Playback struct {
 	Host     string
@@ -122,7 +162,7 @@ type Playback struct {
 	Stream   uint8
 	Storage  uint8 // 0 either, 1 main, 2 backup
 	Way      uint8 // 0 normal, 1 fast forward, 2 rewind, 3 by key frame, 4 single frame
-	Speed    uint8
+	Speed    uint8 // for fast forward and rewind; see Speed1x
 	From, To Time
 }
 
@@ -209,15 +249,7 @@ func (p *ResourceList) Decode(body []byte) error {
 	}
 	p.Items = p.Items[:0]
 	for i := range count {
-		r := body[6+i*resourceSize:]
-		var item Resource
-		item.Channel = r[0]
-		item.From, _ = DecodeTime(r[1:])
-		item.To, _ = DecodeTime(r[7:])
-		item.Alarm = binary.BigEndian.Uint64(r[13:])
-		item.Media, item.Stream, item.Storage = r[21], r[22], r[23]
-		item.Size = binary.BigEndian.Uint32(r[24:])
-		p.Items = append(p.Items, item)
+		p.Items = append(p.Items, decodeResource(body[6+i*resourceSize:]))
 	}
 	return nil
 }
@@ -226,12 +258,7 @@ func (p ResourceList) AppendBody(dst []byte) []byte {
 	dst = binary.BigEndian.AppendUint16(dst, p.Serial)
 	dst = binary.BigEndian.AppendUint32(dst, uint32(len(p.Items)))
 	for _, r := range p.Items {
-		dst = append(dst, r.Channel)
-		dst = r.From.AppendBCD(dst)
-		dst = r.To.AppendBCD(dst)
-		dst = binary.BigEndian.AppendUint64(dst, r.Alarm)
-		dst = append(dst, r.Media, r.Stream, r.Storage)
-		dst = binary.BigEndian.AppendUint32(dst, r.Size)
+		dst = appendResource(dst, r)
 	}
 	return dst
 }
@@ -250,8 +277,7 @@ type FTPUpload struct {
 	Media    uint8
 	Stream   uint8
 	Storage  uint8
-	// When is 0 to upload at once, 1 when a link is available, 2 when parked,
-	// 3 at once and carry on across a dropped link.
+	// When is the set of links the upload may use: UploadOverWiFi and the rest.
 	When uint8
 }
 
@@ -268,10 +294,37 @@ func (p FTPUpload) AppendBody(dst []byte) []byte {
 	return append(dst, p.Media, p.Stream, p.Storage, p.When)
 }
 
+func (p *FTPUpload) Decode(body []byte) error {
+	var err error
+	rest := body
+	if p.Host, rest, err = decodeAddr(rest); err != nil || len(rest) < 2 {
+		return ErrBodyLength
+	}
+	p.Port = binary.BigEndian.Uint16(rest)
+	if p.User, rest, err = decodeAddr(rest[2:]); err != nil {
+		return err
+	}
+	if p.Password, rest, err = decodeAddr(rest); err != nil {
+		return err
+	}
+	if p.Path, rest, err = decodeAddr(rest); err != nil {
+		return err
+	}
+	if len(rest) < 1+12+8+4 {
+		return ErrBodyLength
+	}
+	p.Channel = rest[0]
+	p.From, _ = DecodeTime(rest[1:])
+	p.To, _ = DecodeTime(rest[7:])
+	p.Alarm = binary.BigEndian.Uint64(rest[13:])
+	p.Media, p.Stream, p.Storage, p.When = rest[21], rest[22], rest[23], rest[24]
+	return nil
+}
+
 // FTPUploadDone is 0x1206: the camera says whether the upload it was told to do worked.
 type FTPUploadDone struct {
 	Serial uint16
-	Result uint8 // 0 success, 1 failure, 2 cancelled
+	Result uint8 // 0 success, 1 failure
 }
 
 func (p *FTPUploadDone) Decode(body []byte) error {

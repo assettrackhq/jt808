@@ -8,6 +8,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/assettrackhq/jt808"
 )
 
 const (
@@ -37,6 +39,8 @@ type Config struct {
 type Stream struct {
 	SIM     string
 	Channel uint8
+	// Version is the header layout the camera sends, read off its first packet.
+	Version jt808.Version
 	Remote  string
 	Started time.Time
 
@@ -189,8 +193,15 @@ func (s *Server) read(conn net.Conn) {
 // drain parses every whole packet in buf and reports how many bytes it consumed.
 func (s *Server) drain(st *Stream, j *Joiner, buf []byte, opened *bool) (int, error) {
 	off := 0
+	if !*opened {
+		v, err := Detect(buf)
+		if err != nil {
+			return 0, nil
+		}
+		st.Version = v
+	}
 	for {
-		p, used, err := Parse(buf[off:])
+		p, used, err := ParseVersion(buf[off:], st.Version)
 		if errors.Is(err, ErrShort) {
 			return off, nil
 		}

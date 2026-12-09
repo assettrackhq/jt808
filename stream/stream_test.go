@@ -1,4 +1,4 @@
-// ABOUTME: The media channel read the way a camera writes it: split frames, three header layouts, a reconnect.
+// ABOUTME: The media channel read the way a camera writes it: split frames, both editions' header layouts, a reconnect.
 // ABOUTME: Every buffer here is built with AppendTo, so a mistake in the writer cannot hide one in the reader.
 package stream_test
 
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/assettrackhq/jt808"
 	"github.com/assettrackhq/jt808/stream"
 )
 
@@ -51,6 +52,56 @@ func TestEachHeaderLayoutIsReadWhereTheStandardPutsIt(t *testing.T) {
 				t.Fatalf("camera is %q", got.Camera())
 			}
 		})
+	}
+}
+
+// 2019 widened the SIM to ten BCD bytes and changed nothing else, so every field after
+// it sits four bytes later and a 2013 reader takes the SIM's tail for the channel.
+func TestThe2019HeaderCarriesTwentyDigitsAndShiftsTheRest(t *testing.T) {
+	p := packet(stream.FrameI, stream.Atomic, 7, "payload")
+	p.Version = jt808.V2019
+	p.SIM = stream.Number("12345678901234567890")
+	raw := p.AppendTo(nil)
+	if len(raw) != 34+len("payload") {
+		t.Fatalf("a 2019 video packet is %d bytes", len(raw))
+	}
+	if raw[18] != 1 || raw[19] != stream.FrameI<<4 {
+		t.Fatalf("channel and type at %x", raw[18:20])
+	}
+	got, used, err := stream.ParseVersion(raw, jt808.V2019)
+	if err != nil || used != len(raw) {
+		t.Fatalf("parse: %d, %v", used, err)
+	}
+	if got.Camera() != "12345678901234567890" || got.Channel != 1 || string(got.Payload) != "payload" {
+		t.Fatalf("packet: %+v", got)
+	}
+
+	// A 2013 packet is the same bytes it always was: the number in SIM[4:].
+	old := packet(stream.FrameI, stream.Atomic, 7, "payload").AppendTo(nil)
+	if string(old[8:14]) != "\x95\x10\x30\x00\x00\x01" {
+		t.Fatalf("2013 SIM written as %x", old[8:14])
+	}
+}
+
+func TestTheEditionIsToldFromTheFirstPackets(t *testing.T) {
+	two := func(v jt808.Version) []byte {
+		a := packet(stream.FrameI, stream.Atomic, 1, "first")
+		b := packet(stream.FrameP, stream.Atomic, 2, "second")
+		a.Version, b.Version = v, v
+		return b.AppendTo(a.AppendTo(nil))
+	}
+	for _, v := range []jt808.Version{jt808.V2013, jt808.V2019} {
+		wire := two(v)
+		if got, err := stream.Detect(wire); err != nil || got != v {
+			t.Fatalf("%s read as %s, %v", v, got, err)
+		}
+		one, _, _ := stream.ParseVersion(wire, v)
+		if got, err := stream.Detect(wire[:len(one.AppendTo(nil))]); err != nil || got != v {
+			t.Fatalf("one %s packet read as %s, %v", v, got, err)
+		}
+	}
+	if _, err := stream.Detect(two(jt808.V2013)[:20]); !errors.Is(err, stream.ErrShort) {
+		t.Fatalf("twenty bytes decided the edition: %v", err)
 	}
 }
 
@@ -225,6 +276,37 @@ func TestTheServerAssemblesWhatArrivesInTheWrongSizedPieces(t *testing.T) {
 		t.Fatalf("counts: %d packets, %d bytes, %d frames", packets, bytes, frames)
 	}
 	_ = conn.Close()
+}
+
+func TestTheServerReadsA2019Camera(t *testing.T) {
+	var r recorder
+	addr := serve(t, r.config())
+	var wire []byte
+	for i, sub := range []uint8{stream.First, stream.Last} {
+		p := packet(stream.FrameI, sub, uint16(i), []string{"twenty-", "digits"}[i])
+		p.Version, p.SIM = jt808.V2019, stream.Number("86995103000000100001")
+		wire = p.AppendTo(wire)
+	}
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, cut := range [][]byte{wire[:25], wire[25:]} {
+		if _, err := conn.Write(cut); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.wait(t, func() bool { return len(r.frames) == 1 })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.opened[0]; st.Version != jt808.V2019 || st.SIM != "86995103000000100001" {
+		t.Fatalf("opened as %s %q", st.Version, st.SIM)
+	}
+	if r.frames[0].data != "twenty-digits" {
+		t.Fatalf("frame %q", r.frames[0].data)
+	}
 }
 
 func TestGarbageOnTheWireEndsTheConnection(t *testing.T) {
