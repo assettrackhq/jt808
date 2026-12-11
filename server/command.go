@@ -28,19 +28,10 @@ type waiter struct {
 func (s *Session) Request(ctx context.Context, id jt808.MsgID, body []byte, want ...jt808.MsgID) (*jt808.Message, error) {
 	w := &waiter{want: want, ch: make(chan *jt808.Message, 1)}
 
-	// Registered before the write, because a fast terminal answers before Write returns.
-	s.mu.Lock()
-	s.waiters = append(s.waiters, w)
-	s.mu.Unlock()
-
-	serial, err := s.send(id, body)
-	if err != nil {
+	if _, err := s.send(id, body, w); err != nil {
 		s.drop(w)
 		return nil, err
 	}
-	s.mu.Lock()
-	w.serial = serial
-	s.mu.Unlock()
 
 	select {
 	case msg := <-w.ch:

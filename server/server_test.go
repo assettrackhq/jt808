@@ -266,6 +266,65 @@ func TestTwoCalendarQueriesInFlightGetTheirOwnAnswers(t *testing.T) {
 	}
 }
 
+// The read goroutine renames the session from every header while commands leave from
+// other goroutines and read that name for their own headers: `go test -race` holds this.
+func TestCommandsSentWhileTheTerminalReportsDoNotRace(t *testing.T) {
+	h := serve(t, server.Config{})
+	dev, err := terminal.Dial(h.addr, ident, jt808.V2019)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	go func() { _ = dev.Serve(func(*terminal.Client, *jt808.Message) bool { return false }) }()
+
+	if err := dev.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor(t, func() bool { return h.srv.Session(ident) != nil })
+	sess := h.srv.Session(ident)
+
+	stop := make(chan struct{})
+	reported := make(chan struct{})
+	go func() {
+		defer close(reported)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := dev.Heartbeat(); err != nil {
+				return
+			}
+			// Unpaced, the heartbeats queue ahead of the commands' answers.
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				if _, err := sess.Request(ctx, jt808.MsgLiveVideo, nil); err != nil {
+					t.Errorf("live: %v", err)
+					return
+				}
+				if sess.Ident() != ident || sess.Version() != jt808.V2019 {
+					t.Errorf("the session reads as %q %v", sess.Ident(), sess.Version())
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(stop)
+	<-reported
+}
+
 func TestACommandGivesUpWhenTheTerminalStaysSilent(t *testing.T) {
 	h := serve(t, server.Config{Reply: func(jt808.MsgID) bool { return false }})
 	conn, err := net.Dial("tcp", h.addr)
