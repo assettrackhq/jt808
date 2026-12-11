@@ -36,6 +36,23 @@ srv := server.New(server.Config{
 log.Fatal(srv.ListenAndServe())
 ```
 
+## Hostile input
+
+Every listener bounds what one connection can make it hold, and a panic in the library or in
+a callback ends that connection and nothing else; it is logged through `Config.Logger`.
+
+- `server.Config.Admit` is asked for the terminal number of every incoming message, before the
+  session joins the server and before any fragment is buffered. Returning false drops the message
+  and closes the connection; nil admits every terminal. It runs on the connection's goroutine
+  and must not block, so it should read an in-memory allowlist.
+- `server.Config.MaxAssembled` bounds a message rebuilt from fragments. One past it is answered
+  with a failure result, so the terminal stops resending it.
+- `attach.Config` has `MaxFile`, `MaxFiles`, `MaxUpload` and `MaxRuns`: the size of one file,
+  files per connection, bytes buffered per connection, and disjoint runs per file. A packet past
+  any of them, or past the size the camera declared, closes the connection; what arrived stays
+  in the `Upload` handed to `OnDone`.
+- `stream.Config.MaxChannels` bounds the channels reassembled at once on one connection.
+
 ## Packages
 
 | Package | What is in it |

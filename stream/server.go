@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -24,6 +25,9 @@ type Config struct {
 	Addr        string
 	IdleTimeout time.Duration
 	MaxFrame    int
+	// MaxChannels caps the channels one connection may reassemble at once; a packet
+	// for a channel past it is dropped.
+	MaxChannels int
 	Logger      *slog.Logger
 
 	// OnOpen is called once the first packet names the camera and channel: before it,
@@ -112,9 +116,24 @@ func (s *Server) Serve(l net.Listener) error {
 		s.track(conn, true)
 		go func() {
 			defer s.track(conn, false)
-			s.read(conn)
+			s.guarded(conn, func() { s.read(conn) })
 		}()
 	}
+}
+
+// guarded runs fn and turns a panic, from this package or from a callback, into a
+// closed connection: the process and every other camera stay up.
+func (s *Server) guarded(conn net.Conn, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("stream connection panicked",
+				slog.String("remote", conn.RemoteAddr().String()),
+				slog.Any("panic", r),
+				slog.String("stack", string(debug.Stack())))
+			_ = conn.Close()
+		}
+	}()
+	fn()
 }
 
 func (s *Server) track(c net.Conn, add bool) {
@@ -152,7 +171,7 @@ func (s *Server) Close() error {
 
 func (s *Server) read(conn net.Conn) {
 	st := &Stream{Remote: conn.RemoteAddr().String(), Started: time.Now()}
-	joiner := &Joiner{MaxFrame: s.cfg.MaxFrame}
+	joiner := &Joiner{MaxFrame: s.cfg.MaxFrame, MaxChannels: s.cfg.MaxChannels}
 	buf := make([]byte, 0, DefaultReadBuffer*2)
 	chunk := make([]byte, DefaultReadBuffer)
 	opened := false

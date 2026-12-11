@@ -5,9 +5,11 @@ package attach
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -23,6 +25,14 @@ const (
 	DefaultMaxPacket = 1 << 20
 	// DefaultMaxFile caps one file. A minute of 1080p is a few megabytes.
 	DefaultMaxFile = 64 << 20
+	// DefaultMaxFiles is the most files one connection may open; the 0x1210 list
+	// counts them in a byte.
+	DefaultMaxFiles = 256
+	// DefaultMaxUpload caps the buffers of all files in one connection together.
+	DefaultMaxUpload = 256 << 20
+	// DefaultMaxRuns caps the separate runs of one file that have arrived but do not
+	// touch. A camera that lost a few packets leaves a few; hundreds is not a camera.
+	DefaultMaxRuns = 4096
 )
 
 type Config struct {
@@ -31,7 +41,12 @@ type Config struct {
 	WriteTimeout time.Duration
 	MaxPacket    int
 	MaxFile      uint32
-	Logger       *slog.Logger
+	// MaxFiles, MaxUpload and MaxRuns bound what one connection may hold: files opened,
+	// bytes buffered across them, and disjoint runs inside one file.
+	MaxFiles  int
+	MaxUpload uint64
+	MaxRuns   int
+	Logger    *slog.Logger
 
 	// OnStart is called when a camera names the alarm it is about to upload for.
 	OnStart func(*Upload)
@@ -63,6 +78,15 @@ func New(cfg Config) *Server {
 	}
 	if cfg.MaxFile == 0 {
 		cfg.MaxFile = DefaultMaxFile
+	}
+	if cfg.MaxFiles == 0 {
+		cfg.MaxFiles = DefaultMaxFiles
+	}
+	if cfg.MaxUpload == 0 {
+		cfg.MaxUpload = DefaultMaxUpload
+	}
+	if cfg.MaxRuns == 0 {
+		cfg.MaxRuns = DefaultMaxRuns
 	}
 	log := cfg.Logger
 	if log == nil {
@@ -140,16 +164,32 @@ type session struct {
 
 func (s *Server) serve(conn net.Conn) {
 	sess := &session{srv: s, conn: conn, wbuf: make([]byte, 0, 256)}
-	err := sess.run()
+	sess.up.limits = limits{file: s.cfg.MaxFile, files: s.cfg.MaxFiles, bytes: s.cfg.MaxUpload, runs: s.cfg.MaxRuns}
+	err := sess.guarded(sess.run)
 	_ = conn.Close()
 
 	if sess.opened {
 		// Whatever is still unfinished goes out now: half a clip is still evidence,
 		// and the platform can see the size against what was promised.
 		if s.cfg.OnDone != nil {
-			s.cfg.OnDone(&sess.up, err)
+			_ = sess.guarded(func() error { s.cfg.OnDone(&sess.up, err); return nil })
 		}
 	}
+}
+
+// guarded runs fn and turns a panic, from this package or from a callback, into an
+// error: one camera's connection ends, the process and every other camera stay up.
+func (s *session) guarded(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.srv.log.Error("attachment connection panicked",
+				slog.String("ident", s.up.Ident),
+				slog.Any("panic", r),
+				slog.String("stack", string(debug.Stack())))
+			err = fmt.Errorf("attach: panic: %v", r)
+		}
+	}()
+	return fn()
 }
 
 func (s *session) run() error {
@@ -165,7 +205,13 @@ func (s *session) run() error {
 		case err != nil:
 			return err
 		case pkt != nil:
-			s.data(pkt)
+			if err := s.data(pkt); err != nil {
+				s.srv.log.Warn("attachment packet refused, closing",
+					slog.String("ident", s.up.Ident),
+					slog.String("file", string(pkt.Name)),
+					slog.Any("err", err))
+				return err
+			}
 		case msg != nil:
 			if err := s.message(msg); err != nil {
 				s.srv.log.Warn("attachment message dropped",
@@ -201,7 +247,11 @@ func (s *session) message(msg *jt808.Message) error {
 		if info.Size > s.srv.cfg.MaxFile {
 			return errors.New("attach: file past the configured limit")
 		}
-		s.current = s.up.file(info.Name, info.Type, info.Size)
+		f, err := s.up.file(info.Name, info.Type, info.Size)
+		if err != nil {
+			return err
+		}
+		s.current = f
 		return s.ack(msg)
 
 	case jt808.MsgFileDone:
@@ -209,7 +259,10 @@ func (s *session) message(msg *jt808.Message) error {
 		if err := info.Decode(msg.Body); err != nil {
 			return err
 		}
-		f := s.up.file(info.Name, info.Type, info.Size)
+		f, err := s.up.file(info.Name, info.Type, info.Size)
+		if err != nil {
+			return err
+		}
 		missing := f.Missing()
 		reply := jsatl.FileReply{Name: f.Name, Type: f.Type, Missing: missing}
 		if len(missing) > 0 {
@@ -222,18 +275,16 @@ func (s *session) message(msg *jt808.Message) error {
 	return s.ack(msg)
 }
 
-func (s *session) data(p *jsatl.Packet) {
+func (s *session) data(p *jsatl.Packet) error {
 	name := string(p.Name)
 	f := s.current
 	if f == nil || f.Name != name {
-		f = s.up.file(name, 0, 0)
+		var err error
+		if f, err = s.up.file(name, 0, 0); err != nil {
+			return err
+		}
 	}
-	if uint32(len(p.Data))+p.Offset > s.srv.cfg.MaxFile {
-		s.srv.log.Warn("attachment packet past the file limit",
-			slog.String("ident", s.up.Ident), slog.String("file", name))
-		return
-	}
-	f.write(p.Offset, p.Data)
+	return f.write(p.Offset, p.Data)
 }
 
 func (s *session) ack(msg *jt808.Message) error {

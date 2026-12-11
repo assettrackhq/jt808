@@ -126,6 +126,11 @@ func (b *Batch) Decode(body []byte) error {
 	}
 	count := int(binary.BigEndian.Uint16(body))
 	b.Stored = body[2]
+	// Every item is a length prefix and at least the fixed part of a report, so the
+	// count in the header cannot be believed past what the body could hold.
+	if count > (len(body)-3)/(2+locationBase) {
+		return ErrBodyLength
+	}
 
 	if cap(b.Items) < count {
 		items := make([]Location, count)

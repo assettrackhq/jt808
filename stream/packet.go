@@ -240,6 +240,10 @@ type Frame struct {
 // anything past this is a length field that arrived wrong.
 const DefaultMaxFrame = 4 << 20
 
+// DefaultMaxChannels is what a connection may reassemble at once. The channel is a
+// byte, and each one can hold a frame of up to MaxFrame.
+const DefaultMaxChannels = 64
+
 // Joiner turns packets back into frames, one running frame per channel. A camera may
 // interleave its channels on one connection, so the channel is part of the key.
 //
@@ -248,7 +252,10 @@ const DefaultMaxFrame = 4 << 20
 // valid until the next packet on that channel.
 type Joiner struct {
 	MaxFrame int
-	channels map[uint8]*channel
+	// MaxChannels bounds how many channels are tracked; zero means DefaultMaxChannels.
+	// A packet for a channel past it is dropped and counted.
+	MaxChannels int
+	channels    map[uint8]*channel
 	// dropped counts fragments that arrived without their opening packet, which is
 	// what a reconnect in the middle of a frame looks like.
 	dropped int
@@ -274,6 +281,14 @@ func (j *Joiner) Push(p Packet) *Frame {
 	}
 	c := j.channels[p.Channel]
 	if c == nil {
+		limit := j.MaxChannels
+		if limit == 0 {
+			limit = DefaultMaxChannels
+		}
+		if len(j.channels) >= limit {
+			j.dropped++
+			return nil
+		}
 		c = &channel{}
 		j.channels[p.Channel] = c
 	}

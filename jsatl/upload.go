@@ -233,14 +233,16 @@ func DecodePacket(buf []byte, p *Packet) (used int, ok bool) {
 	if len(buf) < StreamHeader {
 		return 0, true
 	}
-	size := int(binary.BigEndian.Uint32(buf[58:]))
-	if len(buf) < StreamHeader+size {
+	// Compared as unsigned: on a 32-bit platform int(size) goes negative.
+	size := binary.BigEndian.Uint32(buf[58:])
+	if uint64(len(buf)-StreamHeader) < uint64(size) {
 		return 0, true
 	}
 	p.Name = bytes.TrimRight(buf[4:54], "\x00")
 	p.Offset = binary.BigEndian.Uint32(buf[54:])
-	p.Data = buf[StreamHeader : StreamHeader+size]
-	return StreamHeader + size, true
+	n := StreamHeader + int(size)
+	p.Data = buf[StreamHeader:n]
+	return n, true
 }
 
 // AppendPacket writes a data packet the way a camera sends one.

@@ -45,12 +45,18 @@ func (t Time) AppendBCD(dst []byte) []byte {
 // IsZero reports the all-zero clock a device sends before it knows what time it is.
 func (t Time) IsZero() bool { return t == Time{} }
 
-// In turns the device's reading into an instant. Month or day zero is not a date, so
-// the zero time comes back and the caller decides what to put in its place. A nil
+// In turns the device's reading into an instant. A field outside its range, a day the
+// month does not have or a clock past 23:59:59 is not a date, so the zero time comes
+// back instead of an instant that time.Date would have normalised into another one;
+// the same goes for month or day zero. The caller decides what to put in its place and the caller decides what to put in its place. A nil
 // location means UTC rather than a panic: a clock is read in places where the zone is
 // a setting somebody forgot to pass.
 func (t Time) In(loc *time.Location) time.Time {
-	if t.Month == 0 || t.Day == 0 || t.Month > 12 || t.Day > 31 {
+	if t.Month == 0 || t.Month > 12 || t.Day == 0 || t.Hour > 23 || t.Minute > 59 || t.Second > 59 {
+		return time.Time{}
+	}
+	year := 2000 + int(t.Year)
+	if int(t.Day) > daysIn(time.Month(t.Month), year) {
 		return time.Time{}
 	}
 	if loc == nil {
@@ -58,6 +64,11 @@ func (t Time) In(loc *time.Location) time.Time {
 	}
 	return time.Date(2000+int(t.Year), time.Month(t.Month), int(t.Day),
 		int(t.Hour), int(t.Minute), int(t.Second), 0, loc)
+}
+
+func daysIn(m time.Month, year int) int {
+	// day 0 of the next month is the last day of this one
+	return time.Date(year, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
 // AppendString writes the clock as YYYYMMDDhhmmss, which is how alarm numbers spell it.

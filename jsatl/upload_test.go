@@ -153,3 +153,14 @@ func TestMissingSegmentsAreAskedForAgain(t *testing.T) {
 		t.Fatalf("second segment: %+v", got.Missing[1])
 	}
 }
+
+// A length field the camera filled with 0xFFFFFFFF is more than any buffer holds: the
+// reader must ask for more, not slice past the end or go negative on a 32-bit build.
+func TestAPacketLengthPastTheBufferWaitsForMoreInsteadOfSlicing(t *testing.T) {
+	raw := AppendPacket(nil, "clip", 0, []byte("x"))
+	raw[58], raw[59], raw[60], raw[61] = 0xFF, 0xFF, 0xFF, 0xFF
+	var p Packet
+	if used, ok := DecodePacket(raw, &p); used != 0 || !ok {
+		t.Fatalf("used %d, ok %v", used, ok)
+	}
+}

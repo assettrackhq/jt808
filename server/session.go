@@ -5,8 +5,10 @@ package server
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -72,16 +74,31 @@ func (s *Server) serve(conn net.Conn) {
 		scanner: jt808.NewScanner(conn, s.cfg.MaxFrame),
 		wbuf:    make([]byte, 0, 256),
 	}
-	err := sess.run()
+	err := s.guarded(sess, sess.run)
 	_ = conn.Close()
 
 	if sess.joined {
 		s.leave(sess)
 		if s.cfg.OnClose != nil {
-			s.cfg.OnClose(sess, err)
+			_ = s.guarded(sess, func() error { s.cfg.OnClose(sess, err); return nil })
 		}
 	}
 	sess.failWaiters(errClosed)
+}
+
+// guarded runs fn and turns a panic, from this package or from a host callback, into
+// an error: that one connection ends, the process and every other terminal stay up.
+func (s *Server) guarded(sess *Session, fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("connection panicked",
+				slog.String("ident", sess.Ident()),
+				slog.Any("panic", r),
+				slog.String("stack", string(debug.Stack())))
+			err = fmt.Errorf("jt808: panic: %v", r)
+		}
+	}()
+	return fn()
 }
 
 var errClosed = errors.New("jt808: session closed")
@@ -98,7 +115,10 @@ func (s *Session) run() error {
 
 		// A frame the checksum accepted but nothing else does is the device's problem,
 		// not a reason to hang up on it.
-		if err := s.dispatch(msg); err != nil {
+		if err := s.dispatch(msg); errors.Is(err, errRefused) {
+			s.srv.log.Warn("terminal refused", slog.String("ident", jt808.Phone(msg.Header.Phone)))
+			return err
+		} else if err != nil {
 			s.srv.log.Warn("message dropped",
 				slog.String("ident", s.ident),
 				slog.String("command", msg.Header.ID.String()),
@@ -106,6 +126,9 @@ func (s *Session) run() error {
 		}
 	}
 }
+
+// errRefused ends a connection whose terminal Config.Admit turned away.
+var errRefused = errors.New("jt808: terminal refused")
 
 // dispatch identifies the terminal, answers it, and passes the message up.
 func (s *Session) dispatch(msg *jt808.Message) error {
@@ -115,6 +138,16 @@ func (s *Session) dispatch(msg *jt808.Message) error {
 	// A fragmented message is answered per packet and delivered once whole.
 	if msg.Header.Total > 0 {
 		whole, err := s.frags.add(msg, s.srv.cfg.MaxAssembled)
+		if errors.Is(err, errTooLarge) {
+			// Silence would have the terminal resend the same fragments forever.
+			if rerr := s.Send(jt808.MsgPlatformReply, jt808.GeneralReply{
+				Serial: msg.Header.Serial,
+				ID:     msg.Header.ID,
+				Result: jt808.ResultFailure,
+			}.AppendBody(nil)); rerr != nil {
+				return rerr
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -146,11 +179,14 @@ func (s *Session) identify(msg *jt808.Message) error {
 		s.idmu.Unlock()
 	}
 	if bytes.Equal(s.phoneBCD, h.Phone) {
-		return nil
+		return s.admit(s.ident)
 	}
 	ident := jt808.Phone(h.Phone)
 	if ident == "" || ident == "0" {
 		return errors.New("jt808: message with no terminal number")
+	}
+	if err := s.admit(ident); err != nil {
+		return err
 	}
 	s.idmu.Lock()
 	s.phoneBCD = append(s.phoneBCD[:0], h.Phone...)
@@ -162,6 +198,15 @@ func (s *Session) identify(msg *jt808.Message) error {
 		if s.srv.cfg.OnOpen != nil {
 			s.srv.cfg.OnOpen(s)
 		}
+	}
+	return nil
+}
+
+// admit asks the host whether this terminal may talk to the server at all. It runs
+// before the session joins and before any fragment is buffered.
+func (s *Session) admit(ident string) error {
+	if s.srv.cfg.Admit != nil && !s.srv.cfg.Admit(ident) {
+		return errRefused
 	}
 	return nil
 }
@@ -244,24 +289,40 @@ func (s *Session) send(id jt808.MsgID, body []byte, w *waiter) (uint16, error) {
 type fragments struct {
 	id    jt808.MsgID
 	total uint16
-	parts map[uint16][]byte
+	parts map[uint16][]byte // allocated by the first fragment kept, not by Total
 	size  int
-	msg   jt808.Message
+	// dead is set once the message passed the size limit: its remaining fragments are
+	// refused unbuffered until a first fragment starts a message over.
+	dead bool
+	msg  jt808.Message
 }
+
+var (
+	errFragmentIndex = errors.New("jt808: fragment index outside the message")
+	errTooLarge      = errors.New("jt808: reassembled message past the limit")
+)
 
 func (f *fragments) add(msg *jt808.Message, max int) (*jt808.Message, error) {
 	h := msg.Header
-	if f.parts == nil || f.id != h.ID || f.total != h.Total {
-		f.id, f.total, f.size = h.ID, h.Total, 0
-		f.parts = make(map[uint16][]byte, h.Total)
+	if h.Index < 1 || h.Index > h.Total {
+		return nil, errFragmentIndex
+	}
+	if f.id != h.ID || f.total != h.Total || f.dead && h.Index == 1 {
+		f.id, f.total, f.size, f.parts, f.dead = h.ID, h.Total, 0, nil, false
+	}
+	if f.dead {
+		return nil, errTooLarge
 	}
 	if _, seen := f.parts[h.Index]; !seen {
 		f.size += len(msg.Body)
 		if f.size > max {
-			f.parts = nil
-			return nil, errors.New("jt808: reassembled message past the limit")
+			f.parts, f.dead = nil, true
+			return nil, errTooLarge
 		}
-		f.parts[h.Index] = append([]byte(nil), msg.Body...)
+		if f.parts == nil {
+			f.parts = map[uint16][]byte{}
+		}
+		f.parts[h.Index] = append([]byte{}, msg.Body...)
 	}
 	if len(f.parts) < int(f.total) {
 		return nil, nil
