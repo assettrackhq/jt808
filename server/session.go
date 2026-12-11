@@ -19,10 +19,16 @@ type Session struct {
 	srv  *Server
 	conn net.Conn
 
+	// idmu guards the terminal's name and protocol version. Only the read goroutine
+	// writes them, so it reads them without the lock; every other reader takes it. It is
+	// not mu because mu is held across a socket write, and asking a session its name
+	// must not wait on one.
+	idmu     sync.RWMutex
 	ident    string
 	phoneBCD []byte
 	version  jt808.Version
-	since    time.Time
+
+	since time.Time
 
 	// mu guards the write side: the buffer, the serial counter and the waiters.
 	mu      sync.Mutex
@@ -42,11 +48,21 @@ type Session struct {
 	joined  bool
 }
 
-func (s *Session) Ident() string          { return s.ident }
-func (s *Session) Version() jt808.Version { return s.version }
-func (s *Session) Since() time.Time       { return s.since }
-func (s *Session) RemoteAddr() net.Addr   { return s.conn.RemoteAddr() }
-func (s *Session) Close() error           { return s.conn.Close() }
+func (s *Session) Ident() string {
+	s.idmu.RLock()
+	defer s.idmu.RUnlock()
+	return s.ident
+}
+
+func (s *Session) Version() jt808.Version {
+	s.idmu.RLock()
+	defer s.idmu.RUnlock()
+	return s.version
+}
+
+func (s *Session) Since() time.Time     { return s.since }
+func (s *Session) RemoteAddr() net.Addr { return s.conn.RemoteAddr() }
+func (s *Session) Close() error         { return s.conn.Close() }
 
 func (s *Server) serve(conn net.Conn) {
 	sess := &Session{
@@ -123,16 +139,23 @@ func (s *Session) dispatch(msg *jt808.Message) error {
 // identify names the session from the header. The number is decoded once: comparing
 // the raw BCD is cheaper than decoding it again for every report.
 func (s *Session) identify(msg *jt808.Message) error {
-	s.version = msg.Header.Version
-	if bytes.Equal(s.phoneBCD, msg.Header.Phone) {
+	h := &msg.Header
+	if h.Version != s.version {
+		s.idmu.Lock()
+		s.version = h.Version
+		s.idmu.Unlock()
+	}
+	if bytes.Equal(s.phoneBCD, h.Phone) {
 		return nil
 	}
-	ident := jt808.Phone(msg.Header.Phone)
+	ident := jt808.Phone(h.Phone)
 	if ident == "" || ident == "0" {
 		return errors.New("jt808: message with no terminal number")
 	}
-	s.phoneBCD = append(s.phoneBCD[:0], msg.Header.Phone...)
+	s.idmu.Lock()
+	s.phoneBCD = append(s.phoneBCD[:0], h.Phone...)
 	s.ident = ident
+	s.idmu.Unlock()
 	if !s.joined {
 		s.joined = true
 		s.srv.join(s)
@@ -179,23 +202,32 @@ func (s *Session) replyRegister(msg *jt808.Message) error {
 
 // Send puts one message on the wire and does not wait for an answer.
 func (s *Session) Send(id jt808.MsgID, body []byte) error {
-	_, err := s.send(id, body)
+	_, err := s.send(id, body, nil)
 	return err
 }
 
-func (s *Session) send(id jt808.MsgID, body []byte) (uint16, error) {
+// send writes one message. A waiter, when given, is registered with its serial before
+// the write: a fast terminal answers before Write returns, and the read goroutine can
+// match that answer only to a waiter that already holds the serial.
+func (s *Session) send(id jt808.MsgID, body []byte, w *waiter) (uint16, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.serial++
 	serial := s.serial
+	if w != nil {
+		w.serial = serial
+		s.waiters = append(s.waiters, w)
+	}
 
 	var err error
+	s.idmu.RLock()
 	s.wbuf, err = jt808.AppendPacket(s.wbuf[:0], jt808.Header{
 		ID:      id,
 		Version: s.version,
 		Phone:   s.phoneBCD,
 		Serial:  serial,
 	}, body)
+	s.idmu.RUnlock()
 	if err != nil {
 		return 0, err
 	}
