@@ -4,6 +4,7 @@ package attach
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 
 	"github.com/assettrackhq/jt808/jsatl"
@@ -28,7 +29,21 @@ type Upload struct {
 
 	files []*File
 	index map[string]*File
+
+	limits limits
+	// total is what every file's buffer holds together.
+	total uint64
 }
+
+// limits are what one upload may not exceed, whatever the camera declares or sends.
+type limits struct {
+	file  uint32
+	files int
+	bytes uint64
+	runs  int
+}
+
+var errLimit = errors.New("attach: past a configured limit")
 
 // Files are the files that have had at least one byte arrive.
 func (u *Upload) Files() []*File { return u.files }
@@ -44,6 +59,10 @@ type File struct {
 
 	covered []jsatl.Segment // merged, sorted
 	got     uint32
+	up      *Upload
+	// promised is the size the camera declared, zero when it never did; Size also
+	// grows with what arrives, so it cannot say what was promised.
+	promised uint32
 }
 
 // Complete reports whether every byte the camera promised has arrived.
@@ -69,17 +88,23 @@ func (f *File) Missing() []jsatl.Segment {
 }
 
 // file finds or starts a file. size may be zero when the camera never declared one,
-// in which case the buffer grows as packets arrive.
-func (u *Upload) file(name string, kind uint8, size uint32) *File {
+// in which case the buffer grows as packets arrive. It refuses what would pass the
+// upload's limits, because the size comes off the wire and the buffer is allocated up front.
+func (u *Upload) file(name string, kind uint8, size uint32) (*File, error) {
 	if f, ok := u.index[name]; ok {
 		if f.Size == 0 && size > 0 {
-			f.Size = size
-			f.grow(size)
+			if err := f.grow(size); err != nil {
+				return nil, err
+			}
+			f.Size, f.promised = size, size
 		}
 		if kind != 0 {
 			f.Type = kind
 		}
-		return f
+		return f, nil
+	}
+	if len(u.files) >= u.limits.files {
+		return nil, errLimit
 	}
 	if size == 0 {
 		// The 0x1210 already said how big this is; believe it over silence.
@@ -90,44 +115,62 @@ func (u *Upload) file(name string, kind uint8, size uint32) *File {
 			}
 		}
 	}
-	f := &File{Name: name, Type: kind, Size: size}
-	f.grow(size)
+	f := &File{Name: name, Type: kind, Size: size, promised: size, up: u}
+	if err := f.grow(size); err != nil {
+		return nil, err
+	}
 	if u.index == nil {
 		u.index = map[string]*File{}
 	}
 	u.index[name] = f
 	u.files = append(u.files, f)
-	return f
+	return f, nil
 }
 
-func (f *File) grow(size uint32) {
-	if uint32(len(f.Data)) >= size {
-		return
+func (f *File) grow(size uint32) error {
+	have := uint64(len(f.Data))
+	if have >= uint64(size) {
+		return nil
+	}
+	u := f.up
+	if size > u.limits.file || u.total+uint64(size)-have > u.limits.bytes {
+		return errLimit
 	}
 	data := make([]byte, size)
 	copy(data, f.Data)
 	f.Data = data
+	u.total += uint64(size) - have
+	return nil
 }
 
-// write copies one packet into place and records that the run arrived.
-func (f *File) write(offset uint32, data []byte) {
-	end := offset + uint32(len(data))
-	if end > uint32(len(f.Data)) {
-		f.grow(end)
+// write copies one packet into place and records that the run arrived. A packet that
+// would end past the file limit, or past the size the camera declared, is refused
+// untouched; the sum is taken in 64 bits because the offset is the camera's.
+func (f *File) write(offset uint32, data []byte) error {
+	end := uint64(offset) + uint64(len(data))
+	limit := uint64(f.up.limits.file)
+	if f.promised > 0 && uint64(f.promised) < limit {
+		limit = uint64(f.promised)
 	}
-	if f.Size < end {
-		f.Size = end // a camera sending past what it promised is still sending a file
+	if end > limit {
+		return errLimit
+	}
+	if err := f.grow(uint32(end)); err != nil {
+		return err
+	}
+	if f.Size < uint32(end) {
+		f.Size = uint32(end)
 	}
 	copy(f.Data[offset:], data)
-	f.cover(jsatl.Segment{Offset: offset, Length: uint32(len(data))})
+	return f.cover(jsatl.Segment{Offset: offset, Length: uint32(len(data))})
 }
 
 // cover merges a run into the coverage list. Packets arrive in order almost always,
 // so the merged list stays one entry long and the sort costs nothing; out of order it
 // still comes out right, which is the case that matters.
-func (f *File) cover(s jsatl.Segment) {
+func (f *File) cover(s jsatl.Segment) error {
 	if s.Length == 0 {
-		return
+		return nil
 	}
 	f.covered = append(f.covered, s)
 	slices.SortFunc(f.covered, func(a, b jsatl.Segment) int {
@@ -150,4 +193,8 @@ func (f *File) cover(s jsatl.Segment) {
 	for _, c := range f.covered {
 		f.got += c.Length
 	}
+	if len(f.covered) > f.up.limits.runs {
+		return errLimit
+	}
+	return nil
 }

@@ -33,6 +33,12 @@ type Config struct {
 	MaxAssembled int
 	Logger       *slog.Logger
 
+	// Admit is asked for the terminal number of every incoming message, before the
+	// session joins the server and before any fragment is buffered. Returning false
+	// drops the message and closes the connection. Nil admits every terminal.
+	// It runs on the connection's goroutine and must not block.
+	Admit func(phone string) bool
+
 	// OnOpen is called once a session knows which terminal it belongs to, which is
 	// the first message that carries a number — not the TCP connection.
 	OnOpen func(*Session)

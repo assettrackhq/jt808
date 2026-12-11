@@ -243,10 +243,12 @@ func (p *ResourceList) Decode(body []byte) error {
 		return ErrBodyLength
 	}
 	p.Serial = binary.BigEndian.Uint16(body)
-	count := int(binary.BigEndian.Uint32(body[2:]))
-	if len(body) < 6+count*resourceSize {
+	// Counted in 64 bits: int(count)*size wraps on a 32-bit platform.
+	n := binary.BigEndian.Uint32(body[2:])
+	if uint64(n)*resourceSize > uint64(len(body)-6) {
 		return ErrBodyLength
 	}
+	count := int(n)
 	p.Items = p.Items[:0]
 	for i := range count {
 		p.Items = append(p.Items, decodeResource(body[6+i*resourceSize:]))

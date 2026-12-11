@@ -166,20 +166,22 @@ func (p *AOVList) Decode(body []byte) error {
 		return ErrBodyLength
 	}
 	p.Serial = binary.BigEndian.Uint16(body)
-	count := int(binary.BigEndian.Uint32(body[2:]))
-	at := 6 + count*aovResourceSize
-	if count < 0 || len(body) < at+4 {
+	n := binary.BigEndian.Uint32(body[2:])
+	if uint64(n)*aovResourceSize > uint64(len(body)-6) || uint64(len(body)-6)-uint64(n)*aovResourceSize < 4 {
 		return ErrBodyLength
 	}
+	count := int(n)
+	at := 6 + count*aovResourceSize
 	p.Items = p.Items[:0]
 	for i := range count {
 		p.Items = append(p.Items, decodeResource(body[6+i*aovResourceSize:]))
 	}
-	events := int(binary.BigEndian.Uint32(body[at:]))
+	ne := binary.BigEndian.Uint32(body[at:])
 	at += 4
-	if events < 0 || len(body) < at+events*aovEventSize {
+	if uint64(ne)*aovEventSize > uint64(len(body)-at) {
 		return ErrBodyLength
 	}
+	events := int(ne)
 	p.Events = p.Events[:0]
 	for i := range events {
 		e := body[at+i*aovEventSize:]
