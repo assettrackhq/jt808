@@ -235,6 +235,11 @@ FleetSight's gateway is built on this package (in early access, $3 a camera a mo
 Both routes, with the endpoints and webhook events, are laid out at
 https://fleetsight.app/developers/.
 
+A third route: run the whole platform yourself.
+[fleetsight](https://github.com/assettrackhq/fleetsight) terminates JT/T 808, JT/T 1078 and
+T/JSATL12 on one VM with Postgres and a web console with live video, alarm clips and trips,
+AGPL-3.0.
+
 ## Licence
 
 Apache-2.0.
